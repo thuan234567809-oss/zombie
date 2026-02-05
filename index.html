@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Zombie v9.4.1 - Fix Canvas - Altrea112</title>
+    <style>
+        /* FIX LỖI HIỂN THỊ: Canvas phải luôn nằm dưới UI nhưng trên nền */
+        body { margin: 0; overflow: hidden; background: #d2b48c; font-family: 'Segoe UI', sans-serif; }
+        canvas#gameCanvas { 
+            display: block; 
+            position: absolute; 
+            top: 0; left: 0; 
+            z-index: 1; /* Nằm dưới UI */
+        }
+        #ui { 
+            position: absolute; 
+            top: 0; left: 0; 
+            width: 100%; 
+            height: 100%; 
+            pointer-events: none; 
+            padding: 20px; 
+            box-sizing: border-box; 
+            z-index: 10; /* Luôn nổi lên trên cùng */
+        }
+        .panel { 
+            background: rgba(40, 30, 20, 0.9); 
+            padding: 15px 20px; 
+            border: 2px solid #edff21; 
+            border-radius: 8px; 
+            color: #fff; 
+            width: fit-content; /* Thu gọn bảng theo nội dung */
+            min-width: 220px; 
+            box-shadow: 0 0 15px rgba(0,0,0,0.5); 
+            pointer-events: auto; /* Cho phép tương tác bảng này */
+        }
+        /* Các style khác giữ nguyên */
+        .stat-row { margin: 5px 0; font-size: 14px; display: flex; align-items: center; gap: 10px; font-weight: bold; }
+        .skill-box { font-weight: bold; margin-top: 8px; padding-top: 8px; border-top: 1px solid #640; font-size: 13px; }
+        #noti { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.8); color: #edff21; padding: 10px 20px; border: 2px solid #edff21; display: none; font-weight: bold; font-size: 20px; z-index: 100; }
+        #shop { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #1a1510; width: 420px; max-height: 80vh; overflow-y: auto; padding: 25px; border: 3px solid #edff21; pointer-events: auto; color: white; border-radius: 12px; z-index: 1000; }
+        .btn { background: #edff21; color: #000; border: none; padding: 10px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 5px; border-radius: 4px; }
+        .item-row { background: #2a2015; padding: 10px; margin-bottom: 8px; border-radius: 6px; border-left: 4px solid #edff21; }
+        #minimap { position: absolute; top: 20px; right: 20px; width: 160px; height: 160px; background: rgba(40, 30, 10, 0.85); border: 2px solid #edff21; border-radius: 10px; overflow: hidden; display: none; z-index: 10; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div class="panel">
+            <div class="stat-row" style="font-size: 1.5em; color: #edff21;">💰 <span id="gold">0</span></div>
+            <div class="stat-row">❤️ <span id="hp">100</span> / <span id="maxHp">100</span></div>
+            <div class="stat-row" style="color: #0ef;">🔫 <span id="wpn">DAO</span> [<span id="ammo">∞</span>]</div>
+            <div class="skill-box" id="skill-ui" style="color:#bf00ff">SKILL [1]: 🔒</div>
+            <div class="skill-box" id="skill2-ui" style="color:#f90">SKILL [2]: 🔒</div>
+        </div>
+    </div>
+
+    <div id="noti">NHẤN [R] ĐỂ KHÁM PHÁ KIM TỰ THÁP</div>
+    <div id="minimap"><canvas id="mapCanvas" width="160" height="160"></canvas></div>
+
+    <div id="shop">
+        <h2 style="text-align:center; color:#edff21">CỬA HÀNG SA MẠC</h2>
+        <div class="item-row"><b>TÚI ĐẠN VÔ ĐÁY (5000🟡)</b><button class="btn" onclick="Game.buy('stock')">MUA</button></div>
+        <div class="item-row"><b>RADAR CỔ ĐẠI (1700🟡)</b><button class="btn" onclick="Game.buy('radar')">MUA</button></div>
+        <div class="item-row"><b>HUYẾT TRƯỢNG (10000🟡)</b><button class="btn" onclick="Game.buy('staff')">MUA</button></div>
+        <div class="item-row"><b>BÌNH MÁU KHỔNG LỒ (7000🟡)</b><button class="btn" onclick="Game.buy('maxhp')">MUA</button></div>
+        <div class="item-row"><b>THUỐC HỒI PHỤC (3800🟡)</b><button class="btn" onclick="Game.buy('regen')">MUA</button></div>
+        <div class="item-row"><b>HỘP ĐẠN TIẾP TẾ (1000🟡)</b><button class="btn" onclick="Game.buy('ammo')">MUA</button></div>
+        <button class="btn" style="background:#d33; color:white;" onclick="Game.toggleShop()">ĐÓNG (B)</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const cvs = document.getElementById('gameCanvas');
+        const ctx = cvs.getContext('2d');
+        const mcvs = document.getElementById('mapCanvas');
+        const mctx = mcvs.getContext('2d');
+        const keys = {};
+        let isMouseDown = false;
+
+        const WeaponStats = {
+            knife: { delay: 400, dmg: 75, auto: false },
+            glock: { ammo: 20, delay: 300, dmg: 45, color: '#aaa' },
+            ak47:  { ammo: 50, delay: 100, dmg: 50, auto: true, color: '#4f4' },
+            minigun: { ammo: 1000, delay: 20, dmg: 25, auto: true, color: '#edff21' },
+            flame: { ammo: 250, delay: 40, dmg: 22, auto: true, color: '#f60' },
+            staff: { ammo: 15, delay: 500, dmg: 180, color: '#f0f' }
+        };
+
+        const Player = {
+            x: 2000, y: 2000, hp: 100, maxHp: 100, gold: parseInt(localStorage.getItem('altrea_gold')) || 0,
+            hasRadar: localStorage.getItem('altrea_radar') === 'true',
+            hasScythe: localStorage.getItem('altrea_scythe') === 'true',
+            hasDragon: localStorage.getItem('altrea_dragon') === 'true',
+            hasStock: localStorage.getItem('altrea_stock') === 'true',
+            weapon: 'knife', ammo: 0, regen: 0, angle: 0, lastShot: 0, skillCD: 0, skill2CD: 0, dy: 0, grounded: true,
+            update() {
+                if(Game.mode === 'world') {
+                    let s = 6;
+                    if(keys['KeyW']) this.y -= s; if(keys['KeyS']) this.y += s;
+                    if(keys['KeyA']) this.x -= s; if(keys['KeyD']) this.x += s;
+                    this.angle = Math.atan2(Game.mY - cvs.height/2, Game.mX - cvs.width/2);
+                } else {
+                    if(keys['KeyA']) this.x -= 7; if(keys['KeyD']) this.x += 7;
+                    if(keys['KeyW'] && this.grounded) { this.dy = -14; this.grounded = false; }
+                    this.dy += 0.7; this.y += this.dy;
+                    if(this.y > 500) { this.y = 500; this.dy = 0; this.grounded = true; }
+                    this.x = Math.max(0, Math.min(3000, this.x));
+                    let camX = Math.max(0, Math.min(3000 - cvs.width, Player.x - cvs.width/2));
+                    this.angle = Math.atan2(Game.mY - (this.y), Game.mX - (this.x - camX));
+                }
+                if(this.regen > 0) { this.hp = Math.min(this.maxHp, this.hp + 0.2); this.regen--; }
+                if(this.skillCD > 0) this.skillCD--; if(this.skill2CD > 0) this.skill2CD--;
+                if(isMouseDown && WeaponStats[this.weapon].auto) Game.shoot();
+                if(keys['Digit1']) this.useScythe();
+                if(keys['Digit2']) this.useDragon();
+            },
+            useScythe() {
+                if(this.hasScythe && this.skillCD <= 0) {
+                    for(let i=-1; i<=1; i++) Game.bullets.push({x:this.x, y:this.y, angle:this.angle+(i*0.35), type:'scythe', dmg:70, life:100, dist:0, mode:Game.mode});
+                    this.skillCD = 300;
+                }
+            },
+            useDragon() {
+                if(this.hasDragon && this.skill2CD <= 0) {
+                    Game.bullets.push({x:this.x, y:this.y, angle:this.angle, spd:14, type:'dragon', life:70, mode:Game.mode});
+                    this.skill2CD = 400;
+                }
+            }
+        };
+
+        const Game = {
+            mode: 'world', mX: 0, mY: 0, zombies: [], bullets: [], items: [], structures: [], fireZones: [], enemyBullets: [], paused: false,
+            init() {
+                cvs.width = window.innerWidth; cvs.height = window.innerHeight;
+                window.addEventListener('resize', () => { cvs.width = window.innerWidth; cvs.height = window.innerHeight; });
+                window.onmousemove = e => { this.mX = e.clientX; this.mY = e.clientY; };
+                window.onmousedown = () => { isMouseDown = true; this.shoot(); };
+                window.onmouseup = () => isMouseDown = false;
+                window.onkeydown = e => { keys[e.code] = true; if(e.code==='KeyB') this.toggleShop(); if(e.code==='KeyR') this.checkRuin(); };
+                window.onkeyup = e => keys[e.code] = false;
+                
+                for(let i=0; i<30; i++) this.structures.push({x: Math.random()*5000-500, y: Math.random()*5000-500, size: 100 + Math.random()*100, type: Math.random()>0.5?'pyramid':'pillar'});
+                for(let i=0; i<15; i++) this.spawnWeapon();
+                setInterval(() => { if(!this.paused) this.spawnWeapon(); }, 20000);
+                this.loop();
+            },
+            spawnWeapon() {
+                let types = ['ak47','flame','glock'];
+                this.items.push({x: Math.random()*4000, y: Math.random()*4000, type: types[Math.floor(Math.random()*types.length)]});
+            },
+            toggleShop() { this.paused = !this.paused; document.getElementById('shop').style.display = this.paused?'block':'none'; },
+            checkRuin() {
+                if(this.mode === 'world') {
+                    let r = this.structures.find(s => Math.hypot(Player.x-s.x, Player.y-s.y) < 150);
+                    if(r) { 
+                        this.mode = 'dungeon'; this.oldPos = {x:Player.x, y:Player.y}; 
+                        Player.x=100; Player.y=500; this.zombies=[]; this.enemyBullets=[]; this.bullets=[];
+                        for(let i=0;i<12;i++) this.zombies.push({x:800+i*250, y:500, hp:160, type:'d_zom', sz:30}); 
+                    }
+                }
+            },
+            shoot() {
+                if(this.paused || Player.hp <= 0) return;
+                let s = WeaponStats[Player.weapon];
+                if(Date.now() - Player.lastShot < s.delay) return;
+                if(Player.weapon==='knife') { 
+                    this.zombies.forEach(z=>{if(Math.hypot(z.x-Player.x, z.y-Player.y)<100)z.hp-=s.dmg;}); 
+                } else if(Player.ammo > 0) {
+                    Game.bullets.push({x:Player.x, y:Player.y, vx:Math.cos(Player.angle)*18, vy:Math.sin(Player.angle)*18, type:Player.weapon, dmg:s.dmg, life:75, mode:this.mode});
+                    Player.ammo--;
+                }
+                Player.lastShot = Date.now();
+                if(Player.ammo<=0 && Player.weapon!=='knife') Player.weapon='knife';
+            },
+            buy(id) {
+                let cost = {stock:2500, radar:850, staff:5000, maxhp:3500, regen:1900, ammo:500}[id];
+                if(Player.gold >= cost) {
+                    Player.gold -= cost;
+                    if(id==='stock') Player.hasStock=true;
+                    if(id==='radar') Player.hasRadar=true;
+                    if(id==='staff') { Player.weapon='staff'; Player.ammo=15; }
+                    if(id==='maxhp') { Player.maxHp=200; Player.hp=200; }
+                    if(id==='regen') Player.regen = 1500;
+                    if(id==='ammo') Player.ammo += 150;
+                    this.save();
+                }
+            },
+            save() { localStorage.setItem('altrea_gold', Player.gold); localStorage.setItem('altrea_radar', Player.hasRadar); localStorage.setItem('altrea_scythe', Player.hasScythe); localStorage.setItem('altrea_dragon', Player.hasDragon); localStorage.setItem('altrea_stock', Player.hasStock); },
+            update() {
+                if(this.paused) return;
+                Player.update();
+                
+                if(this.mode === 'world' && Math.random()<0.025) {
+                    let a = Math.random()*6.28, r = Math.random(), type='normal', hp=90, spd=2.8, sz=25;
+                    if(r<0.04) { type='reaper'; hp=2000; spd=3.2; sz=48; }
+                    else if(r<0.08) { type='dragon_boss'; hp=2500; spd=2.8; sz=48; }
+                    this.zombies.push({x:Player.x+Math.cos(a)*1000, y:Player.y+Math.sin(a)*1000, hp, type, spd, sz, timer:0});
+                }
+
+                this.bullets.forEach((b,i) => {
+                    if(b.mode !== this.mode) { this.bullets.splice(i,1); return; }
+                    if(b.type==='scythe') {
+                        b.dist += 10; b.life--;
+                        let wx = b.x + Math.cos(b.angle)*b.dist + Math.cos(b.angle+1.5)*Math.sin(b.dist*0.1)*35;
+                        let wy = b.y + Math.sin(b.angle)*b.dist + Math.sin(b.angle+1.5)*Math.sin(b.dist*0.1)*35;
+                        this.zombies.forEach(z=>{if(Math.hypot(z.x-wx, z.y-wy)<50)z.hp-=b.dmg;});
+                        if(b.life<=0) this.bullets.splice(i,1);
+                    } else if(b.type==='dragon') {
+                        b.x += Math.cos(b.angle)*b.spd; b.y += Math.sin(b.angle)*b.spd; b.life--;
+                        let hit = this.zombies.find(z=>Math.hypot(z.x-b.x, z.y-b.y)<40);
+                        if(hit || b.life<=0) {
+                            this.fireZones.push({x:b.x, y:b.y, life:180});
+                            this.zombies.forEach(z=>{if(Math.hypot(z.x-b.x, z.y-b.y)<150)z.hp-=180;});
+                            this.bullets.splice(i,1);
+                        }
+                    } else {
+                        b.x+=b.vx; b.y+=b.vy; b.life--;
+                        this.zombies.forEach(z=>{ if(Math.hypot(z.x-b.x, z.y-b.y)<z.sz){ z.hp-=b.dmg; b.life=0; if(Player.weapon==='staff') Player.hp=Math.min(Player.maxHp, Player.hp+15); } });
+                        if(b.life<=0) this.bullets.splice(i,1);
+                    }
+                });
+
+                this.zombies.forEach((z,i) => {
+                    let d = Math.hypot(Player.x-z.x, Player.y-z.y);
+                    if(this.mode==='world') {
+                        let a = Math.atan2(Player.y-z.y, Player.x-z.x);
+                        z.x+=Math.cos(a)*z.spd; z.y+=Math.sin(a)*z.spd;
+                        z.timer++;
+                        if(z.type==='reaper' && z.timer%110===0) { 
+                            for(let k=-1;k<=1;k++) this.enemyBullets.push({x:z.x, y:z.y, a:a+(k*0.35), spd:6, type:'snake', life:160, d:0});
+                        }
+                        if(z.type==='dragon_boss' && z.timer%130===0) {
+                            this.enemyBullets.push({x:z.x, y:z.y, a:a, spd:11, type:'orb', life:65});
+                        }
+                    } else {
+                        if(z.x < Player.x) z.x+=2.8; else z.x-=2.8;
+                    }
+                    if(d < z.sz+15) Player.hp-=1.0;
+                    if(z.hp<=0) { 
+                        Player.gold += (z.type==='normal'?40:800);
+                        if(Math.random()<0.25) this.items.push({x:z.x, y:z.y, type:['ak47','flame','glock'][Math.floor(Math.random()*3)]});
+                        this.zombies.splice(i,1); this.save(); 
+                    }
+                });
+
+                this.enemyBullets.forEach((eb,i)=>{
+                    eb.life--;
+                    if(eb.type==='snake'){
+                        eb.d+=eb.spd; 
+                        eb.drawX = eb.x+Math.cos(eb.a)*eb.d+Math.cos(eb.a+1.5)*Math.sin(eb.d*0.1)*35;
+                        eb.drawY = eb.y+Math.sin(eb.a)*eb.d+Math.sin(eb.a+1.5)*Math.sin(eb.d*0.1)*35;
+                        if(Math.hypot(Player.x-eb.drawX, Player.y-eb.drawY)<35) Player.hp-=1.5;
+                    } else {
+                        eb.x+=Math.cos(eb.a)*eb.spd; eb.y+=Math.sin(eb.a)*eb.spd;
+                        if(Math.hypot(Player.x-eb.x, Player.y-eb.y)<40){ Player.hp-=30; eb.life=0; this.fireZones.push({x:eb.x, y:eb.y, life:100}); }
+                    }
+                    if(eb.life<=0) this.enemyBullets.splice(i,1);
+                });
+
+                this.fireZones.forEach((f,i)=>{ f.life--; if(Math.hypot(Player.x-f.x, Player.y-f.y)<85)Player.hp-=0.6; if(f.life<=0)this.fireZones.splice(i,1); });
+
+                this.items.forEach((it,i)=>{
+                    if(Math.hypot(it.x-Player.x, it.y-Player.y)<60 && keys['KeyE']){
+                        if(Player.weapon===it.type && Player.hasStock) Player.ammo+=WeaponStats[it.type].ammo;
+                        else { Player.weapon=it.type; Player.ammo=WeaponStats[it.type].ammo; }
+                        this.items.splice(i,1);
+                    }
+                });
+
+                if(this.mode==='dungeon' && Player.x > 2900) {
+                    let g = 1000+Math.random()*1500; Player.gold+=g; this.mode='world'; Player.x=this.oldPos.x+120; Player.y=this.oldPos.y; alert("VÀNG +"+Math.floor(g)); this.save();
+                }
+                
+                document.getElementById('gold').innerText = Math.floor(Player.gold);
+                document.getElementById('hp').innerText = Math.ceil(Player.hp);
+                document.getElementById('maxHp').innerText = Player.maxHp;
+                document.getElementById('wpn').innerText = Player.weapon.toUpperCase();
+                document.getElementById('ammo').innerText = Player.weapon==='knife'?'∞':Player.ammo;
+                if(Player.hp<=0) { alert("HY SINH!"); location.reload(); }
+                if(Player.hasRadar && this.mode==='world') { document.getElementById('minimap').style.display='block'; this.drawMinimap(); }
+            },
+            drawMinimap() {
+                mctx.clearRect(0,0,160,160); mctx.fillStyle='rgba(237,255,33,0.1)';
+                this.zombies.forEach(z=>{ mctx.fillStyle=z.type==='normal'?'red':'#f0f'; mctx.fillRect(80+(z.x-Player.x)*0.03, 80+(z.y-Player.y)*0.03, 4, 4); });
+                mctx.fillStyle='white'; mctx.fillRect(78,78,4,4);
+            },
+            drawPyramid(x, y, s) {
+                ctx.fillStyle = '#b8860b'; 
+                ctx.beginPath(); ctx.moveTo(x, y-s); ctx.lineTo(x-s, y+s); ctx.lineTo(x+s, y+s); ctx.closePath(); ctx.fill();
+                ctx.fillStyle = '#daa520'; 
+                ctx.beginPath(); ctx.moveTo(x, y-s); ctx.lineTo(x, y+s); ctx.lineTo(x+s, y+s); ctx.closePath(); ctx.fill();
+            },
+            draw() {
+                ctx.fillStyle='#d2b48c'; ctx.fillRect(0,0,cvs.width,cvs.height);
+                if(this.mode==='world') {
+                    ctx.save(); ctx.translate(-Player.x+cvs.width/2, -Player.y+cvs.height/2);
+                    this.structures.forEach(s=>{ if(s.type==='pyramid') this.drawPyramid(s.x, s.y, s.size); else { ctx.fillStyle='#8b4513'; ctx.fillRect(s.x-20,s.y-80,40,100); } });
+                    this.items.forEach(it=>{ 
+                        ctx.fillStyle = WeaponStats[it.type].color; ctx.fillRect(it.x-15, it.y-10, 30, 15);
+                    });
+                    this.zombies.forEach(z=>{ ctx.fillStyle=z.type==='reaper'?'#404':(z.type==='dragon_boss'?'#055':'#2a2'); ctx.beginPath(); ctx.arc(z.x,z.y,z.sz,0,7); ctx.fill(); });
+                    this.enemyBullets.forEach(eb=>{ ctx.fillStyle=eb.type==='snake'?'#f0f':'#f90'; ctx.beginPath(); ctx.arc(eb.drawX||eb.x,eb.drawY||eb.y,12,0,7); ctx.fill(); });
+                    this.bullets.forEach(b=>{ ctx.fillStyle=WeaponStats[b.type].color || '#ff0'; ctx.beginPath(); ctx.arc(b.x,b.y,6,0,7); ctx.fill(); });
+                    this.fireZones.forEach(f=>{ ctx.fillStyle='rgba(255,69,0,0.4)'; ctx.beginPath(); ctx.arc(f.x,f.y,85,0,7); ctx.fill(); });
+                    ctx.restore();
+                    ctx.save(); ctx.translate(cvs.width/2, cvs.height/2); ctx.rotate(Player.angle);
+                    ctx.fillStyle='#08f'; ctx.beginPath(); ctx.arc(0,0,24,0,7); ctx.fill();
+                    ctx.fillStyle='#333'; ctx.fillRect(18,-7,35,14); ctx.restore();
+                    let near = this.structures.some(s=>Math.hypot(Player.x-s.x, Player.y-s.y)<150);
+                    document.getElementById('noti').style.display = near?'block':'none';
+                } else {
+                    let camX = Math.max(0, Math.min(3000-cvs.width, Player.x-cvs.width/2));
+                    ctx.save(); ctx.translate(-camX, 0);
+                    ctx.fillStyle='#0a0a0a'; ctx.fillRect(0,0,3000,cvs.height);
+                    ctx.fillStyle='#321'; ctx.fillRect(0,530,3000,300); 
+                    ctx.fillStyle='gold'; ctx.beginPath(); ctx.arc(2950, 500, 30, 0, 7); ctx.fill();
+                    this.zombies.forEach(z=>{ ctx.fillStyle='#2a2'; ctx.fillRect(z.x-22,z.y-50,44,50); });
+                    this.bullets.forEach(b=>{ ctx.fillStyle='#0ff'; ctx.beginPath(); ctx.arc(b.x,b.y,7,0,7); ctx.fill(); });
+                    ctx.save(); ctx.translate(Player.x, Player.y); ctx.rotate(Player.angle);
+                    ctx.fillStyle='#08f'; ctx.fillRect(-18,-40,36,40); 
+                    ctx.fillStyle='#555'; ctx.fillRect(18,-12,45,20);
+                    ctx.restore(); ctx.restore();
+                }
+            },
+            loop() { this.update(); this.draw(); requestAnimationFrame(()=>this.loop()); }
+        };
+        Game.init();
+    </script>
+</body>
+</html>
